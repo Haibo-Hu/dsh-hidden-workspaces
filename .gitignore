@@ -3,6 +3,7 @@
 
 # Dependencies and generated output
 node_modules/
+.pnpm-store/
 coverage/
 *.log
 
