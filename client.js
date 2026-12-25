@@ -35,6 +35,7 @@ window.__ModuleLoader__.load({
       phase: 'ready',
       projectionsBySession: {},
     });
+    const EMPTY_SESSION_STATUS = new Map();
 
     const DICT_ZH = {
       nav: '隐藏工作区',
@@ -55,6 +56,7 @@ window.__ModuleLoader__.load({
       emptyDescription: '在侧栏工作区菜单里选择「隐藏工作区」，它会出现在这里。',
       noSearchResults: '没有匹配的隐藏工作区',
       loading: '正在加载隐藏工作区…',
+      working: '处理中…',
       loadError: '无法读取隐藏工作区',
       retry: '重试',
       disconnected: '连接中断，正在重连；当前显示最后一次状态',
@@ -130,6 +132,7 @@ window.__ModuleLoader__.load({
       emptyDescription: 'Choose "Hide workspace" from a workspace menu in the sidebar, and it will appear here.',
       noSearchResults: 'No hidden workspaces match your search.',
       loading: 'Loading hidden workspaces…',
+      working: 'Working…',
       loadError: 'Could not load hidden workspaces',
       retry: 'Retry',
       disconnected: 'Connection lost. Reconnecting; showing the last known state.',
@@ -280,7 +283,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function deriveHiddenItems(entries, rawWorkspaces, rawSessions) {
+    function deriveHiddenItems(entries, rawWorkspaces, rawSessions, sessionStatuses) {
       const workspaceMap = new Map();
       for (const workspace of rawWorkspaces?.items ?? []) {
         if (isPlainObject(workspace) && typeof workspace.workspaceId === 'string') {
@@ -293,11 +296,15 @@ window.__ModuleLoader__.load({
         const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : [];
         let lastActivity = 0;
         let running = 0;
+        let pending = 0;
         for (const sessionId of sessionIds) {
           const row = byId[sessionId];
           if (!isPlainObject(row)) continue;
           if (Number.isFinite(row.updatedAt) && row.updatedAt > lastActivity) lastActivity = row.updatedAt;
-          if (row.running === true) running += 1;
+          const status = sessionStatuses instanceof Map ? sessionStatuses.get(sessionId) : undefined;
+          const isRunning = typeof status?.running === 'boolean' ? status.running : row.running === true;
+          if (isRunning) running += 1;
+          if (status?.pendingInteraction !== undefined) pending += 1;
         }
         return {
           workspaceId: entry.workspaceId,
@@ -308,6 +315,7 @@ window.__ModuleLoader__.load({
           sessionCount: sessionIds.length,
           lastActivity: lastActivity > 0 ? lastActivity : null,
           running,
+          pending,
           missingWorkspace: workspace === undefined,
         };
       });
@@ -351,50 +359,304 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function HiddenWorkspaceCheckbox(props) {
+      const { checked = false, indeterminate = false, label, disabled = false, onChange } = props;
+      const ref = useRef(null);
+      useEffect(() => {
+        if (ref.current) ref.current.indeterminate = indeterminate === true;
+      }, [indeterminate]);
+      return h('input', {
+        ref,
+        type: 'checkbox',
+        className: 'dsh-hidden-ws-checkbox',
+        checked: checked === true,
+        disabled,
+        'aria-label': label,
+        onChange: (event) => { onChange?.(event.target.checked); },
+      });
+    }
+
+    function ConfirmDialog(props) {
+      const { modal, t, busy, onCancel, onConfirm } = props;
+      const dialogRef = useRef(null);
+      const cancelRef = useRef(null);
+      const previousFocus = useRef(null);
+      useEffect(() => {
+        if (typeof document === 'undefined') return undefined;
+        previousFocus.current = document.activeElement;
+        try {
+          cancelRef.current?.focus();
+        } catch {
+          // Focus is best effort in embedded or headless hosts.
+        }
+        return () => {
+          const target = previousFocus.current;
+          if (target && typeof target.focus === 'function') {
+            try {
+              target.focus();
+            } catch {
+              // Ignore hosts that removed the trigger.
+            }
+          }
+        };
+      }, []);
+      useEffect(() => {
+        if (typeof document === 'undefined') return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (busy === null) onCancel();
+            return;
+          }
+          if (event.key !== 'Tab') return;
+          const root = dialogRef.current;
+          if (!root) return;
+          const focusables = [...root.querySelectorAll('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')];
+          if (focusables.length === 0) {
+            event.preventDefault();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) {
+            event.preventDefault();
+            first.focus();
+          }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+      }, [busy, onCancel]);
+
+      const titleKey = modal.kind === 'delete'
+        ? 'deleteConfirmTitle'
+        : modal.kind === 'cleanup'
+          ? 'cleanupConfirmTitle'
+          : 'clearAllTitle';
+      const bodyKey = modal.kind === 'delete'
+        ? 'deleteConfirmBody'
+        : modal.kind === 'cleanup'
+          ? 'cleanupConfirmBody'
+          : 'clearAllBody';
+      const actionKey = modal.kind === 'delete'
+        ? 'deleteConfirmAction'
+        : modal.kind === 'cleanup'
+          ? 'cleanupConfirmAction'
+          : 'clearAllAction';
+      const count = Array.isArray(modal.ids) ? modal.ids.length : 0;
+      return h('div', {
+        className: 'dsh-hidden-ws-overlay',
+        onMouseDown: (event) => {
+          if (event.target === event.currentTarget && busy === null) onCancel();
+        },
+      },
+      h('div', {
+        ref: dialogRef,
+        className: 'dsh-hidden-ws-dialog',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': 'dsh-hidden-ws-dialog-title',
+        'aria-describedby': 'dsh-hidden-ws-dialog-desc',
+      },
+      h('h3', { id: 'dsh-hidden-ws-dialog-title', className: 'dsh-hidden-ws-dialog-title' }, t(titleKey)),
+      h('p', { id: 'dsh-hidden-ws-dialog-desc', className: 'dsh-hidden-ws-dialog-body' }, t(bodyKey, { count })),
+      h('div', { className: 'dsh-hidden-ws-dialog-actions' },
+        h('button', {
+          ref: cancelRef,
+          type: 'button',
+          className: 'dsh-hidden-ws-button',
+          disabled: busy !== null,
+          onClick: onCancel,
+        }, t('cancel')),
+        h('button', {
+          type: 'button',
+          className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger',
+          disabled: busy !== null,
+          onClick: onConfirm,
+        }, busy !== null ? t('working') : t(actionKey)),
+      )));
+    }
+
     function SettingsPage(props) {
-      const { ctx, host, t } = props;
+      const { host, t } = props;
       const hidden = useSyncExternalStore(host.subscribeHidden, host.getHidden);
       const rawWorkspaces = useSyncExternalStore(host.subscribeRawWorkspaces, host.getRawWorkspaces);
       const rawSessions = useSyncExternalStore(host.subscribeRawSessions, host.getRawSessions);
+      const sessionStatuses = useSyncExternalStore(host.subscribeSessionStatus, host.getSessionStatuses);
       const locale = useSyncExternalStore(host.subscribeLocale, host.getLocale);
       const [busy, setBusy] = useState(null);
-      const [error, setError] = useState(null);
-      const items = useMemo(
-        () => deriveHiddenItems(hidden.entries, rawWorkspaces, rawSessions),
-        [hidden.entries, rawWorkspaces, rawSessions],
-      );
+      const [notice, setNotice] = useState(null);
+      const [query, setQuery] = useState('');
+      const [selected, setSelected] = useState(() => new Set());
+      const [modal, setModal] = useState(null);
+      const [statusNonce, setStatusNonce] = useState(0);
+      const [statusState, setStatusState] = useState({ phase: 'idle', map: new Map(), error: null });
+      const statusRequestRef = useRef(0);
+      const actionLockRef = useRef(false);
 
-      const restoreOne = useCallback(async (workspaceId) => {
-        if (busy !== null) return;
+      const items = useMemo(
+        () => deriveHiddenItems(hidden.entries, rawWorkspaces, rawSessions, sessionStatuses),
+        [hidden.entries, rawWorkspaces, rawSessions, sessionStatuses],
+      );
+      const allIds = useMemo(() => items.map((item) => item.workspaceId), [items]);
+      const idsKey = useMemo(() => [...allIds].sort().join('\u001f'), [allIds]);
+      const normalizedQuery = query.trim().toLowerCase();
+      const visibleItems = useMemo(() => {
+        if (normalizedQuery === '') return items;
+        return items.filter((item) => [item.title, item.path, item.workspaceId]
+          .some((value) => String(value ?? '').toLowerCase().includes(normalizedQuery)));
+      }, [items, normalizedQuery]);
+
+      useEffect(() => {
+        const existing = new Set(idsKey === '' ? [] : idsKey.split('\u001f'));
+        setSelected((previous) => {
+          let changed = false;
+          const next = new Set();
+          for (const id of previous) {
+            if (existing.has(id)) next.add(id);
+            else changed = true;
+          }
+          return changed ? next : previous;
+        });
+      }, [idsKey]);
+
+      useEffect(() => {
+        if (allIds.length === 0) {
+          statusRequestRef.current += 1;
+          setStatusState({ phase: 'idle', map: new Map(), error: null });
+          return undefined;
+        }
+        const ids = idsKey.split('\u001f');
+        const sequence = ++statusRequestRef.current;
+        let cancelled = false;
+        setStatusState((previous) => ({ phase: 'checking', map: previous.map, error: null }));
+        host.checkStatus(ids).then((data) => {
+          if (cancelled || sequence !== statusRequestRef.current) return;
+          const entries = isPlainObject(data?.statuses) ? Object.entries(data.statuses) : [];
+          setStatusState({ phase: 'ready', map: new Map(entries), error: null });
+        }).catch((reason) => {
+          if (cancelled || sequence !== statusRequestRef.current) return;
+          setStatusState((previous) => ({
+            phase: 'error',
+            map: previous.map,
+            error: reason?.message || 'status check failed',
+          }));
+        });
+        return () => { cancelled = true; };
+      }, [idsKey, statusNonce, host]);
+
+      const selectedIds = useMemo(
+        () => items.filter((item) => selected.has(item.workspaceId)).map((item) => item.workspaceId),
+        [items, selected],
+      );
+      const selectedVisibleIds = useMemo(
+        () => visibleItems.filter((item) => selected.has(item.workspaceId)).map((item) => item.workspaceId),
+        [visibleItems, selected],
+      );
+      const allVisibleSelected = visibleItems.length > 0 && selectedVisibleIds.length === visibleItems.length;
+      const someVisibleSelected = selectedVisibleIds.length > 0 && !allVisibleSelected;
+      const selectedCount = selectedIds.length;
+      const invalidIds = useMemo(() => items.filter((item) => {
+        const entry = statusState.map.get(item.workspaceId);
+        return item.missingWorkspace
+          || (entry !== undefined && (entry.exists === false || entry.status === 'missing-dir'));
+      }).map((item) => item.workspaceId), [items, statusState.map]);
+
+      async function executeRemove(ids, successKey, failureKey) {
+        if (actionLockRef.current || busy !== null || !Array.isArray(ids) || ids.length === 0) return false;
+        actionLockRef.current = true;
+        setBusy('action');
+        setNotice(null);
+        try {
+          await host.remove(ids);
+          host.notify(t(successKey, { count: ids.length }), true);
+          setSelected((previous) => {
+            const next = new Set(previous);
+            for (const id of ids) next.delete(id);
+            return next;
+          });
+          return true;
+        } catch (reason) {
+          console.warn('dsh-hidden-workspaces: remove failed', reason);
+          setNotice({
+            kind: 'error',
+            message: t(failureKey),
+            retry: { ids: [...ids], successKey, failureKey },
+          });
+          return false;
+        } finally {
+          actionLockRef.current = false;
+          setBusy(null);
+        }
+      }
+
+      async function restoreOne(workspaceId) {
+        if (actionLockRef.current || busy !== null) return;
+        actionLockRef.current = true;
         setBusy(workspaceId);
-        setError(null);
+        setNotice(null);
         try {
           await host.remove([workspaceId]);
           host.notify(t('restoredOneToast'), true);
+          setSelected((previous) => {
+            if (!previous.has(workspaceId)) return previous;
+            const next = new Set(previous);
+            next.delete(workspaceId);
+            return next;
+          });
         } catch (reason) {
-          setError(t('restoreFailed'));
           console.warn('dsh-hidden-workspaces: restore failed', reason);
+          setNotice({
+            kind: 'error',
+            message: t('restoreFailed'),
+            retry: { ids: [workspaceId], successKey: 'restoredOneToast', failureKey: 'restoreFailed' },
+          });
         } finally {
+          actionLockRef.current = false;
           setBusy(null);
         }
-      }, [busy, host, t]);
+      }
 
-      const restoreAll = useCallback(async () => {
-        if (busy !== null) return;
-        const ids = host.getHidden().entries.map((entry) => entry.workspaceId);
-        if (ids.length === 0) return;
-        setBusy('__all__');
-        setError(null);
-        try {
-          await host.remove(ids);
-          host.notify(t('restoredToast', { count: ids.length }), true);
-        } catch (reason) {
-          setError(t('restoreFailed'));
-          console.warn('dsh-hidden-workspaces: restore all failed', reason);
-        } finally {
-          setBusy(null);
-        }
-      }, [busy, host, t]);
+      async function confirmModal() {
+        if (actionLockRef.current || modal === null || busy !== null) return;
+        const { kind, ids } = modal;
+        const successKey = kind === 'delete'
+          ? 'deletedToast'
+          : kind === 'cleanup'
+            ? 'cleanedInvalidToast'
+            : 'clearedToast';
+        const failureKey = kind === 'delete'
+          ? 'deleteFailed'
+          : kind === 'cleanup'
+            ? 'cleanupFailed'
+            : 'clearFailed';
+        await executeRemove(ids, successKey, failureKey);
+        setModal(null);
+      }
+
+      function toggleOne(workspaceId, checked) {
+        setSelected((previous) => {
+          const next = new Set(previous);
+          if (checked) next.add(workspaceId);
+          else next.delete(workspaceId);
+          return next;
+        });
+      }
+
+      function toggleAllVisible() {
+        setSelected((previous) => {
+          const next = new Set(previous);
+          if (allVisibleSelected) {
+            for (const item of visibleItems) next.delete(item.workspaceId);
+          } else {
+            for (const item of visibleItems) next.add(item.workspaceId);
+          }
+          return next;
+        });
+      }
 
       const body = [];
       if (!hidden.connected && hidden.phase === 'ready') {
@@ -404,12 +666,23 @@ window.__ModuleLoader__.load({
           role: 'status',
         }, t('disconnected')));
       }
-      if (error !== null) {
+      if (notice !== null) {
         body.push(h('div', {
-          key: 'error',
-          className: 'dsh-hidden-ws-notice dsh-hidden-ws-notice-error',
+          key: 'notice',
+          className: 'dsh-hidden-ws-notice dsh-hidden-ws-notice-error dsh-hidden-ws-notice-row',
           role: 'alert',
-        }, error));
+        },
+        h('span', null, notice.message),
+        notice.retry
+          ? h('button', {
+            type: 'button',
+            className: 'dsh-hidden-ws-button dsh-hidden-ws-button-small',
+            disabled: busy !== null,
+            onClick: () => {
+              void executeRemove(notice.retry.ids, notice.retry.successKey, notice.retry.failureKey);
+            },
+          }, t('retry'))
+          : null));
       }
       if (hidden.phase === 'pending') {
         body.push(h('div', { key: 'loading', className: 'dsh-hidden-ws-state', role: 'status' }, t('loading')));
@@ -421,7 +694,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsh-hidden-ws-button',
             onClick: () => {
-              setError(null);
+              setNotice(null);
               void host.reload();
             },
           }, t('retry')),
@@ -433,34 +706,75 @@ window.__ModuleLoader__.load({
           h('p', { className: 'dsh-hidden-ws-empty-desc' }, t('emptyDescription')),
         ));
       } else {
-        body.push(h('div', { key: 'content', className: 'dsh-hidden-ws-content' },
-          h('div', { className: 'dsh-hidden-ws-toolbar' },
-            h('button', {
-              type: 'button',
-              className: 'dsh-hidden-ws-button',
-              disabled: busy !== null,
-              onClick: restoreAll,
-            }, t('restoreAll')),
-          ),
-          h('ul', { className: 'dsh-hidden-ws-list', 'aria-label': t('listLabel') },
-            items.map((item) => h('li', { key: item.workspaceId, className: 'dsh-hidden-ws-row' },
+        if (statusState.phase === 'error') {
+          body.push(h('div', {
+            key: 'status-error',
+            className: 'dsh-hidden-ws-notice dsh-hidden-ws-notice-warn dsh-hidden-ws-notice-row',
+            role: 'status',
+          },
+          h('span', null, t('statusFailed')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-hidden-ws-button dsh-hidden-ws-button-small',
+            disabled: busy !== null,
+            onClick: () => setStatusNonce((value) => value + 1),
+          }, t('statusCheckRetry'))));
+        }
+
+        const rows = visibleItems.length === 0
+          ? h('div', { className: 'dsh-hidden-ws-empty dsh-hidden-ws-empty-compact' },
+            h('p', { className: 'dsh-hidden-ws-empty-desc' }, t('noSearchResults')))
+          : h('ul', { className: 'dsh-hidden-ws-list', 'aria-label': t('listLabel') },
+            visibleItems.map((item) => {
+              const statusEntry = statusState.phase === 'ready'
+                ? statusState.map.get(item.workspaceId)
+                : undefined;
+              const missingRegistration = item.missingWorkspace
+                || (statusState.phase === 'ready' && statusEntry?.exists === false);
+              const missingDir = statusState.phase === 'ready' && statusEntry?.status === 'missing-dir';
+              const displayTitle = missingRegistration ? item.workspaceId : item.title;
+              const displayPath = missingRegistration ? t('missingWorkspaceHint') : item.path;
+              const isSelected = selected.has(item.workspaceId);
+              return h('li', {
+                key: item.workspaceId,
+                className: `dsh-hidden-ws-row${missingRegistration || missingDir ? ' dsh-hidden-ws-row-invalid' : ''}${isSelected ? ' dsh-hidden-ws-row-selected' : ''}`,
+              },
+              h('div', { className: 'dsh-hidden-ws-row-check' },
+                h(HiddenWorkspaceCheckbox, {
+                  checked: isSelected,
+                  label: t('rowCheckbox', { title: displayTitle }),
+                  disabled: busy !== null,
+                  onChange: (checked) => toggleOne(item.workspaceId, checked),
+                })),
               h('div', { className: 'dsh-hidden-ws-row-main' },
                 h('div', { className: 'dsh-hidden-ws-row-title-line' },
-                  h('span', { className: 'dsh-hidden-ws-row-title', title: item.title }, item.title),
-                  item.missingWorkspace
+                  h('span', { className: 'dsh-hidden-ws-row-title', title: displayTitle }, displayTitle),
+                  missingRegistration
                     ? h('span', { className: 'dsh-hidden-ws-badge dsh-hidden-ws-badge-invalid' }, t('missingWorkspace'))
+                    : null,
+                  missingDir
+                    ? h('span', { className: 'dsh-hidden-ws-badge dsh-hidden-ws-badge-invalid' }, t('missingDir'))
                     : null,
                 ),
                 h('div', {
                   className: 'dsh-hidden-ws-row-path',
-                  title: item.missingWorkspace ? t('missingWorkspaceHint') : item.path,
-                }, item.missingWorkspace ? t('missingWorkspaceHint') : item.path),
+                  title: missingRegistration ? t('missingWorkspaceHint') : item.path,
+                }, displayPath),
                 h('div', { className: 'dsh-hidden-ws-row-meta' },
                   h('span', null, t('sessionCount', { count: item.sessionCount })),
                   h('span', { 'aria-hidden': 'true' }, '·'),
                   h('span', null, t('hiddenAt', { time: formatDateTime(item.hiddenAt, locale) })),
+                  item.lastActivity !== null
+                    ? h('span', { 'aria-hidden': 'true' }, '·')
+                    : null,
+                  item.lastActivity !== null
+                    ? h('span', null, t('lastActivity', { time: formatDateTime(item.lastActivity, locale) }))
+                    : null,
                   item.running > 0
                     ? h('span', { className: 'dsh-hidden-ws-pill dsh-hidden-ws-pill-running' }, t('runningCount', { count: item.running }))
+                    : null,
+                  item.pending > 0
+                    ? h('span', { className: 'dsh-hidden-ws-pill dsh-hidden-ws-pill-pending' }, t('pendingCount', { count: item.pending }))
                     : null,
                 ),
               ),
@@ -468,10 +782,81 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'dsh-hidden-ws-button dsh-hidden-ws-restore',
                 disabled: busy !== null,
-                'aria-label': `${t('restoreOne')} ${item.title}`,
+                'aria-label': `${t('restoreOne')} ${displayTitle}`,
                 onClick: () => { void restoreOne(item.workspaceId); },
-              }, busy === item.workspaceId ? t('loading') : t('restore')),
-            )),
+              }, busy === item.workspaceId ? t('working') : t('restore')));
+            }));
+
+        body.push(h('div', { key: 'content', className: 'dsh-hidden-ws-content' },
+          h('div', { className: 'dsh-hidden-ws-search-row' },
+            h('input', {
+              type: 'search',
+              className: 'dsh-hidden-ws-search',
+              value: query,
+              placeholder: t('searchPlaceholder'),
+              'aria-label': t('searchLabel'),
+              onChange: (event) => setQuery(event.target.value),
+            }),
+            h('div', { className: 'dsh-hidden-ws-search-side' },
+              statusState.phase === 'checking'
+                ? h('span', { className: 'dsh-hidden-ws-muted', role: 'status' }, t('statusChecking'))
+                : h('button', {
+                  type: 'button',
+                  className: 'dsh-hidden-ws-button dsh-hidden-ws-button-ghost',
+                  disabled: busy !== null || statusState.phase === 'checking',
+                  onClick: () => setStatusNonce((value) => value + 1),
+                }, t('retryStatus')),
+            ),
+          ),
+          h('div', { className: 'dsh-hidden-ws-toolbar' },
+            h('label', { className: 'dsh-hidden-ws-select-all' },
+              h(HiddenWorkspaceCheckbox, {
+                checked: allVisibleSelected,
+                indeterminate: someVisibleSelected,
+                label: t('selectAll'),
+                disabled: busy !== null || visibleItems.length === 0,
+                onChange: toggleAllVisible,
+              }),
+              h('span', null, selectedCount > 0 ? t('selectedCount', { count: selectedCount }) : t('selectAll')),
+            ),
+            h('div', { className: 'dsh-hidden-ws-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-hidden-ws-button',
+                disabled: busy !== null || selectedCount === 0,
+                onClick: () => { void executeRemove(selectedIds, 'restoredToast', 'restoreFailed'); },
+              }, t('restoreSelected', { count: selectedCount })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger-outline',
+                disabled: busy !== null || selectedCount === 0,
+                onClick: () => setModal({ kind: 'delete', ids: selectedIds }),
+              }, t('deleteRecords', { count: selectedCount })),
+              h('button', {
+                type: 'button',
+                className: 'dsh-hidden-ws-button',
+                disabled: busy !== null,
+                onClick: () => { void executeRemove(allIds, 'restoredToast', 'restoreFailed'); },
+              }, t('restoreAll')),
+              statusState.phase === 'ready' && invalidIds.length > 0
+                ? h('button', {
+                  type: 'button',
+                  className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger-outline',
+                  disabled: busy !== null,
+                  onClick: () => setModal({ kind: 'cleanup', ids: invalidIds }),
+                }, t('cleanupInvalid', { count: invalidIds.length }))
+                : null,
+            ),
+          ),
+          rows,
+          h('div', { className: 'dsh-hidden-ws-footer' },
+            h('span', { className: 'dsh-hidden-ws-muted' }, t('deleteRecordsHint')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger-outline',
+              disabled: busy !== null,
+              onClick: () => setModal({ kind: 'clear', ids: allIds }),
+            }, t('clearAll')),
           ),
         ));
       }
@@ -479,7 +864,7 @@ window.__ModuleLoader__.load({
       return h('section', {
         className: 'dsh-hidden-ws-page',
         'aria-label': t('nav'),
-        'aria-busy': hidden.phase === 'pending' ? 'true' : 'false',
+        'aria-busy': hidden.phase === 'pending' || busy !== null ? 'true' : 'false',
       },
       h('header', { className: 'dsh-hidden-ws-header' },
         h('div', { className: 'dsh-hidden-ws-heading' },
@@ -488,7 +873,16 @@ window.__ModuleLoader__.load({
         ),
         h('span', { className: 'dsh-hidden-ws-count' }, t('countPill', { count: items.length })),
       ),
-      ...body);
+      ...body,
+      modal !== null
+        ? h(ConfirmDialog, {
+          modal,
+          t,
+          busy,
+          onCancel: () => { if (busy === null) setModal(null); },
+          onConfirm: () => { void confirmModal(); },
+        })
+        : null);
     }
 
     async function apiRequest(path, options = {}) {
@@ -1133,6 +1527,22 @@ window.__ModuleLoader__.load({
           });
         }
 
+        async function checkStatuses(workspaceIds) {
+          if (!Array.isArray(workspaceIds) || workspaceIds.length === 0) return { statuses: {} };
+          const data = await apiRequest(`/status?ids=${encodeURIComponent(workspaceIds.join(','))}`, {
+            signal: controller.signal,
+          });
+          return isPlainObject(data) ? data : { statuses: {} };
+        }
+
+        function getSessionStatusService() {
+          try {
+            return ctx.uiSession?.sessionStatus;
+          } catch {
+            return undefined;
+          }
+        }
+
         const settingsHost = {
           subscribeHidden: (listener) => hiddenStore.subscribe(listener),
           getHidden: () => hiddenStore.getSnapshot(),
@@ -1154,8 +1564,19 @@ window.__ModuleLoader__.load({
             }
           },
           getRawSessions: () => getRawSessions(),
+          subscribeSessionStatus: (listener) => {
+            const service = getSessionStatusService();
+            return typeof service?.subscribe === 'function' ? service.subscribe(listener) : () => {};
+          },
+          getSessionStatuses: () => {
+            const service = getSessionStatusService();
+            if (typeof service?.getSnapshot !== 'function') return EMPTY_SESSION_STATUS;
+            const snapshot = service.getSnapshot();
+            return snapshot instanceof Map ? snapshot : EMPTY_SESSION_STATUS;
+          },
           subscribeLocale: (listener) => ctx.locale.subscribe(listener),
           getLocale: () => ctx.locale.getSnapshot().active,
+          checkStatus: (ids) => checkStatuses(ids),
           remove: removeHidden,
           reload: () => loadState(),
           notify: (text, success, action) => ctx.contextMenus.notify(text, success, action),

@@ -7,8 +7,8 @@ node_modules/
 coverage/
 *.log
 
-# Dedicated acceptance workspace created for local verification
-.acceptance-workspace/
+# Dedicated acceptance workspaces created for local verification
+.acceptance-workspace*/
 
 # OS noise
 .DS_Store
