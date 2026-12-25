@@ -34,7 +34,7 @@ node --test --test-isolation=none test/host.test.mjs test/client.test.mjs
 
 ## 3. 设置页与边界实机检查
 
-已在真实 Desktop 页面检查（截图见本地验收记录）：
+已在真实 Desktop 页面检查（以下为 M4 完成时的早期构建；随后按 UX 评审修复了对话框 surface token、搜索下批量操作范围、浅色对比、主会话 Toast、失效记录行操作、复选框点击区、焦点恢复与长文本换行。最终构建的桌面截图待解锁后重拍，仓库不再保留过期截图）：
 
 - 工作区右键菜单出现“隐藏工作区”，位于“归档所有会话”之后、“删除工作区”之前，带图标和分隔线；点击后出现“已隐藏工作区「…」撤销”Toast。
 - 隐藏后工作区与当前空白会话从侧栏消失，主视图保留，无“未分组”。
@@ -50,7 +50,22 @@ node --test --test-isolation=none test/host.test.mjs test/client.test.mjs
 - 插件 bundle `install_bundle` 返回 `application: applied`；`cordis_inspect` 确认 `settings.section` 与 `settings.section.icon` 注册 active，`contextMenu.icon` 有 `hidden-workspaces.hide`。
 - 验收清理：`.acceptance-workspace` 与 `.acceptance-workspace-2` 的官方注册、临时目录均已删除；`workspace_hide.json` 的 `hidden` 表为空；当前隐藏名单为空，用户默认工作区未被隐藏。
 
-## 4. 未完成/未验证项
+## 4. UX 评审修复记录
+
+独立 UI/UX 评审（只读，基于代码/样式与 M4 截图）提出的问题及处理：
+
+1. **确认框背景 token**：由 `--dsw-alias-bg-overlay` 改为 `--dsw-alias-bg-layer-2`，避免深色下泛灰与正文对比度不足；默认焦点“取消”在对话框内增加显式 focus 轮廓。
+2. **搜索下的批量操作**：恢复选中/删除隐藏记录只作用于当前搜索可见的已选行；若仍有已选项被搜索隐藏，工具栏显示“另有 N 项不在当前搜索结果中”并提供“清除选择”。全部恢复与清空隐藏记录显示真实总数，明确是全局操作。
+3. **浅色主题语义标签对比**：运行中/待处理/失效徽标文字改用 `--dsw-alias-label-primary`，语义色仅用于边框；失效行边框改用中性边框，避免低对比琥珀色承载文字信息。
+4. **主会话例外反馈**：隐藏包含当前主会话的工作区时，Toast 明确提示“当前会话仍保留在主视图”；设置页说明补充“运行中的会话继续运行，当前主会话仍保留在主视图”。
+5. **失效记录行操作**：注册缺失的行把“恢复”改为“移除记录”，成功后提示“已移除失效记录”；目录缺失但注册仍在的行仍显示“恢复”。
+6. **复选框点击区**：行复选框外层改为 28×28 的 label 点击区；同时设置 `color-scheme` 跟随 DSH 深/浅主题。
+7. **键盘焦点**：成功移除/恢复后把焦点移到稳定的页面标题（`tabIndex=-1`），避免触发器被移除或禁用后焦点落到 body；对话框仍保持初始焦点取消、Tab 循环、Escape/遮罩取消与关闭后焦点恢复。
+8. **长标题/路径**：标题与路径允许最多两行换行显示，保留 `title` 提示完整内容，改善键盘/触屏可读性。
+
+评审指出的过期 `invalid-record-dark.png` 等早期截图已从仓库移除；最终构建待桌面解锁后重新做实机视觉确认并补拍。
+
+## 5. 未完成/未验证项
 
 - 多窗口/两个浏览器同时连接同一 Host 的实时同步：当前只验证了同一 Desktop 页面与 SSE 路由连接；未启动第二个已认证客户端实测。
 - Desktop 完整退出重启（非插件禁用/启用）且隐藏名单非空时的恢复：存储文件与 domain 读回有单测，真实完整重启留待用户空闲时复验。
@@ -59,4 +74,5 @@ node --test --test-isolation=none test/host.test.mjs test/client.test.mjs
 - 待处理（pending interaction）计数的实机验证：运行中计数已用当前活跃会话验证，待处理计数字段与 `uiSession.sessionStatus` 读取已实现，但未构造待审批/待回答会话做 UI 实测。
 - `better-sidebar` 的最近视图、@ 候选在隐藏工作区含活跃子代理/多会话时的端到端验证；当前主会话的 Tasks 树在隐藏后仍可见，已作为限制记录。依赖内部快照的已知升级风险已写入 README。
 - 插件管理页卡片标题/描述/图标渲染的独立视觉确认（资源与导出已检查，设置导航图标已见）。
+- UX 评审修复后的最终构建视觉复核：Windows 会话在修复后锁定，无法继续 Desktop 截图/点击；代码与 Node 测试已通过，最终界面需解锁后刷新/重载确认并重拍。
 - 验收用 `.acceptance-workspace` 与 `.acceptance-workspace-2` 的官方注册、目录和隐藏记录均已清理。

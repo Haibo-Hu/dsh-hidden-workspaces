@@ -17,6 +17,15 @@
   font-family: inherit;
   font-size: 14px;
   line-height: 1.5;
+  color-scheme: light dark;
+}
+
+body[data-ds-dark-theme] .dsh-hidden-ws-page {
+  color-scheme: dark;
+}
+
+body:not([data-ds-dark-theme]) .dsh-hidden-ws-page {
+  color-scheme: light;
 }
 
 .dsh-hidden-ws-page *,
@@ -42,6 +51,10 @@
   font-weight: 650;
   line-height: 1.3;
   color: var(--dsw-alias-label-primary);
+}
+
+.dsh-hidden-ws-title:focus {
+  outline: none;
 }
 
 .dsh-hidden-ws-description {
@@ -180,6 +193,14 @@
   user-select: none;
 }
 
+.dsh-hidden-ws-selection-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .dsh-hidden-ws-actions {
   display: flex;
   flex-wrap: wrap;
@@ -276,7 +297,7 @@
 }
 
 .dsh-hidden-ws-row-invalid {
-  border-color: var(--dsw-alias-state-warn-primary);
+  border-color: var(--dsw-alias-border-l2);
 }
 
 .dsh-hidden-ws-row-check {
@@ -284,6 +305,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.dsh-hidden-ws-row-check:hover {
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .dsh-hidden-ws-row-main {
@@ -302,21 +332,30 @@
 }
 
 .dsh-hidden-ws-row-title {
+  display: -webkit-box;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .dsh-hidden-ws-row-path {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .dsh-hidden-ws-row-meta {
@@ -341,17 +380,17 @@
 
 .dsh-hidden-ws-badge-invalid {
   border: 1px solid var(--dsw-alias-state-warn-primary);
-  color: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-hidden-ws-pill-running {
   border: 1px solid var(--dsw-alias-state-success-primary);
-  color: var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-hidden-ws-pill-pending {
   border: 1px solid var(--dsw-alias-state-warn-primary);
-  color: var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-hidden-ws-button {
@@ -464,7 +503,7 @@
   padding: 20px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
-  background: var(--dsw-alias-bg-overlay);
+  background: var(--dsw-alias-bg-layer-2);
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
   color: var(--dsw-alias-label-primary);
   font-family: inherit;
@@ -491,6 +530,11 @@
   gap: 8px;
 }
 
+.dsh-hidden-ws-dialog-actions .dsh-hidden-ws-button:focus {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
   .dsh-hidden-ws-page {
     padding: 20px 16px 32px;
@@ -507,7 +551,7 @@
   }
 
   .dsh-hidden-ws-row-check {
-    margin-top: 2px;
+    margin: 0 0 0 -4px;
   }
 
   .dsh-hidden-ws-row-main {

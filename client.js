@@ -40,16 +40,16 @@ window.__ModuleLoader__.load({
     const DICT_ZH = {
       nav: '隐藏工作区',
       title: '隐藏工作区',
-      description: '隐藏只影响显示，不会归档、移动或删除会话。',
+      description: '隐藏只影响显示，不会归档、移动或删除会话；运行中的会话继续运行，当前主会话仍保留在主视图。',
       countPill: '已隐藏 {count} 个',
       searchPlaceholder: '按标题、路径或 ID 搜索',
       searchLabel: '搜索隐藏工作区',
       selectAll: '全选当前列表',
       restoreSelected: '恢复选中 ({count})',
       deleteRecords: '删除隐藏记录 ({count})',
-      restoreAll: '全部恢复',
+      restoreAll: '全部恢复 ({count})',
       cleanupInvalid: '清理失效记录 ({count})',
-      clearAll: '清空隐藏记录',
+      clearAll: '清空隐藏记录 ({count})',
       restore: '恢复',
       restoreOne: '恢复工作区',
       emptyTitle: '没有隐藏的工作区',
@@ -64,6 +64,7 @@ window.__ModuleLoader__.load({
       hideWorkspace: '隐藏工作区',
       hideFailed: '隐藏失败，请重试',
       hiddenToast: '已隐藏工作区「{name}」',
+      hiddenToastMain: '已隐藏工作区「{name}」；当前会话仍保留在主视图',
       undo: '撤销',
       undoFailed: '撤销失败，请重试',
       restoreFailed: '恢复失败，请重试',
@@ -99,6 +100,10 @@ window.__ModuleLoader__.load({
       statusChecking: '正在检查…',
       statusUnknown: '状态未知',
       selectedCount: '已选 {count} 项',
+      selectedHiddenBySearch: '另有 {count} 项不在当前搜索结果中',
+      clearSelection: '清除选择',
+      removeRecord: '移除记录',
+      removedInvalidToast: '已移除失效记录',
       invalidBadge: '失效',
       attention: '有运行中或待处理的隐藏会话',
       deleteRecordsHint: '只移除隐藏记录，不删除工作区、会话或文件。',
@@ -116,16 +121,16 @@ window.__ModuleLoader__.load({
     const DICT_EN = {
       nav: 'Hidden workspaces',
       title: 'Hidden workspaces',
-      description: 'Hiding only affects display. Sessions are not archived, moved, or deleted.',
+      description: 'Hiding only affects display. Sessions keep running and are not archived, moved, or deleted; the currently open session stays in the main view.',
       countPill: '{count} hidden',
       searchPlaceholder: 'Search by title, path, or ID',
       searchLabel: 'Search hidden workspaces',
       selectAll: 'Select all visible',
       restoreSelected: 'Restore selected ({count})',
       deleteRecords: 'Delete hidden records ({count})',
-      restoreAll: 'Restore all',
+      restoreAll: 'Restore all ({count})',
       cleanupInvalid: 'Clean up invalid records ({count})',
-      clearAll: 'Clear hidden records',
+      clearAll: 'Clear hidden records ({count})',
       restore: 'Restore',
       restoreOne: 'Restore workspace',
       emptyTitle: 'No hidden workspaces',
@@ -140,6 +145,7 @@ window.__ModuleLoader__.load({
       hideWorkspace: 'Hide workspace',
       hideFailed: 'Could not hide workspace. Please try again.',
       hiddenToast: 'Hidden workspace "{name}"',
+      hiddenToastMain: 'Hidden workspace "{name}"; the open session stays in the main view',
       undo: 'Undo',
       undoFailed: 'Could not undo. Please try again.',
       restoreFailed: 'Could not restore. Please try again.',
@@ -175,6 +181,10 @@ window.__ModuleLoader__.load({
       statusChecking: 'Checking…',
       statusUnknown: 'Status unknown',
       selectedCount: '{count} selected',
+      selectedHiddenBySearch: '{count} more selected item(s) are outside the current search',
+      clearSelection: 'Clear selection',
+      removeRecord: 'Remove record',
+      removedInvalidToast: 'Removed invalid record',
       invalidBadge: 'Invalid',
       attention: 'Hidden sessions are running or need attention',
       deleteRecordsHint: 'Removes hidden records only; workspaces, sessions, and files are untouched.',
@@ -496,6 +506,7 @@ window.__ModuleLoader__.load({
       const [statusState, setStatusState] = useState({ phase: 'idle', map: new Map(), error: null });
       const statusRequestRef = useRef(0);
       const actionLockRef = useRef(false);
+      const headingRef = useRef(null);
 
       const items = useMemo(
         () => deriveHiddenItems(hidden.entries, rawWorkspaces, rawSessions, sessionStatuses),
@@ -548,22 +559,43 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true; };
       }, [idsKey, statusNonce, host]);
 
-      const selectedIds = useMemo(
-        () => items.filter((item) => selected.has(item.workspaceId)).map((item) => item.workspaceId),
-        [items, selected],
-      );
-      const selectedVisibleIds = useMemo(
-        () => visibleItems.filter((item) => selected.has(item.workspaceId)).map((item) => item.workspaceId),
+      const selectedVisibleItems = useMemo(
+        () => visibleItems.filter((item) => selected.has(item.workspaceId)),
         [visibleItems, selected],
       );
+      const selectedVisibleIds = useMemo(
+        () => selectedVisibleItems.map((item) => item.workspaceId),
+        [selectedVisibleItems],
+      );
+      const selectedRestorableIds = useMemo(() => selectedVisibleItems.filter((item) => {
+        if (item.missingWorkspace) return false;
+        const entry = statusState.map.get(item.workspaceId);
+        return !(statusState.phase === 'ready' && entry?.exists === false);
+      }).map((item) => item.workspaceId), [selectedVisibleItems, statusState.map, statusState.phase]);
+      const totalSelectedCount = useMemo(
+        () => items.filter((item) => selected.has(item.workspaceId)).length,
+        [items, selected],
+      );
+      const selectedHiddenCount = Math.max(0, totalSelectedCount - selectedVisibleIds.length);
       const allVisibleSelected = visibleItems.length > 0 && selectedVisibleIds.length === visibleItems.length;
       const someVisibleSelected = selectedVisibleIds.length > 0 && !allVisibleSelected;
-      const selectedCount = selectedIds.length;
+      const selectedCount = selectedVisibleIds.length;
+      const restorableSelectedCount = selectedRestorableIds.length;
       const invalidIds = useMemo(() => items.filter((item) => {
         const entry = statusState.map.get(item.workspaceId);
         return item.missingWorkspace
           || (entry !== undefined && (entry.exists === false || entry.status === 'missing-dir'));
       }).map((item) => item.workspaceId), [items, statusState.map]);
+
+      function focusHeading() {
+        setTimeout(() => {
+          try {
+            headingRef.current?.focus({ preventScroll: true });
+          } catch {
+            // Focus is best effort.
+          }
+        }, 0);
+      }
 
       async function executeRemove(ids, successKey, failureKey) {
         if (actionLockRef.current || busy !== null || !Array.isArray(ids) || ids.length === 0) return false;
@@ -578,6 +610,7 @@ window.__ModuleLoader__.load({
             for (const id of ids) next.delete(id);
             return next;
           });
+          focusHeading();
           return true;
         } catch (reason) {
           console.warn('dsh-hidden-workspaces: remove failed', reason);
@@ -593,26 +626,29 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function restoreOne(workspaceId) {
+      async function restoreOne(workspaceId, invalid = false) {
         if (actionLockRef.current || busy !== null) return;
         actionLockRef.current = true;
         setBusy(workspaceId);
         setNotice(null);
+        const successKey = invalid ? 'removedInvalidToast' : 'restoredOneToast';
+        const failureKey = invalid ? 'cleanupFailed' : 'restoreFailed';
         try {
           await host.remove([workspaceId]);
-          host.notify(t('restoredOneToast'), true);
+          host.notify(t(successKey), true);
           setSelected((previous) => {
             if (!previous.has(workspaceId)) return previous;
             const next = new Set(previous);
             next.delete(workspaceId);
             return next;
           });
+          focusHeading();
         } catch (reason) {
           console.warn('dsh-hidden-workspaces: restore failed', reason);
           setNotice({
             kind: 'error',
-            message: t('restoreFailed'),
-            retry: { ids: [workspaceId], successKey: 'restoredOneToast', failureKey: 'restoreFailed' },
+            message: t(failureKey),
+            retry: { ids: [workspaceId], successKey, failureKey },
           });
         } finally {
           actionLockRef.current = false;
@@ -739,7 +775,7 @@ window.__ModuleLoader__.load({
                 key: item.workspaceId,
                 className: `dsh-hidden-ws-row${missingRegistration || missingDir ? ' dsh-hidden-ws-row-invalid' : ''}${isSelected ? ' dsh-hidden-ws-row-selected' : ''}`,
               },
-              h('div', { className: 'dsh-hidden-ws-row-check' },
+              h('label', { className: 'dsh-hidden-ws-row-check' },
                 h(HiddenWorkspaceCheckbox, {
                   checked: isSelected,
                   label: t('rowCheckbox', { title: displayTitle }),
@@ -780,11 +816,11 @@ window.__ModuleLoader__.load({
               ),
               h('button', {
                 type: 'button',
-                className: 'dsh-hidden-ws-button dsh-hidden-ws-restore',
+                className: `dsh-hidden-ws-button${missingRegistration ? ' dsh-hidden-ws-button-danger-outline' : ' dsh-hidden-ws-restore'}`,
                 disabled: busy !== null,
-                'aria-label': `${t('restoreOne')} ${displayTitle}`,
-                onClick: () => { void restoreOne(item.workspaceId); },
-              }, busy === item.workspaceId ? t('working') : t('restore')));
+                'aria-label': `${t(missingRegistration ? 'removeRecord' : 'restoreOne')} ${displayTitle}`,
+                onClick: () => { void restoreOne(item.workspaceId, missingRegistration); },
+              }, busy === item.workspaceId ? t('working') : t(missingRegistration ? 'removeRecord' : 'restore')));
             }));
 
         body.push(h('div', { key: 'content', className: 'dsh-hidden-ws-content' },
@@ -809,35 +845,48 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { className: 'dsh-hidden-ws-toolbar' },
-            h('label', { className: 'dsh-hidden-ws-select-all' },
-              h(HiddenWorkspaceCheckbox, {
-                checked: allVisibleSelected,
-                indeterminate: someVisibleSelected,
-                label: t('selectAll'),
-                disabled: busy !== null || visibleItems.length === 0,
-                onChange: toggleAllVisible,
-              }),
-              h('span', null, selectedCount > 0 ? t('selectedCount', { count: selectedCount }) : t('selectAll')),
+            h('div', { className: 'dsh-hidden-ws-selection-info' },
+              h('label', { className: 'dsh-hidden-ws-select-all' },
+                h(HiddenWorkspaceCheckbox, {
+                  checked: allVisibleSelected,
+                  indeterminate: someVisibleSelected,
+                  label: t('selectAll'),
+                  disabled: busy !== null || visibleItems.length === 0,
+                  onChange: toggleAllVisible,
+                }),
+                h('span', null, selectedCount > 0 ? t('selectedCount', { count: selectedCount }) : t('selectAll')),
+              ),
+              selectedHiddenCount > 0
+                ? h('span', { className: 'dsh-hidden-ws-muted' }, t('selectedHiddenBySearch', { count: selectedHiddenCount }))
+                : null,
+              selectedHiddenCount > 0
+                ? h('button', {
+                  type: 'button',
+                  className: 'dsh-hidden-ws-button dsh-hidden-ws-button-ghost dsh-hidden-ws-button-small',
+                  disabled: busy !== null,
+                  onClick: () => setSelected(new Set()),
+                }, t('clearSelection'))
+                : null,
             ),
             h('div', { className: 'dsh-hidden-ws-actions' },
               h('button', {
                 type: 'button',
                 className: 'dsh-hidden-ws-button',
-                disabled: busy !== null || selectedCount === 0,
-                onClick: () => { void executeRemove(selectedIds, 'restoredToast', 'restoreFailed'); },
-              }, t('restoreSelected', { count: selectedCount })),
+                disabled: busy !== null || restorableSelectedCount === 0,
+                onClick: () => { void executeRemove(selectedRestorableIds, 'restoredToast', 'restoreFailed'); },
+              }, t('restoreSelected', { count: restorableSelectedCount })),
               h('button', {
                 type: 'button',
                 className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger-outline',
                 disabled: busy !== null || selectedCount === 0,
-                onClick: () => setModal({ kind: 'delete', ids: selectedIds }),
+                onClick: () => setModal({ kind: 'delete', ids: selectedVisibleIds }),
               }, t('deleteRecords', { count: selectedCount })),
               h('button', {
                 type: 'button',
                 className: 'dsh-hidden-ws-button',
                 disabled: busy !== null,
                 onClick: () => { void executeRemove(allIds, 'restoredToast', 'restoreFailed'); },
-              }, t('restoreAll')),
+              }, t('restoreAll', { count: allIds.length })),
               statusState.phase === 'ready' && invalidIds.length > 0
                 ? h('button', {
                   type: 'button',
@@ -856,7 +905,7 @@ window.__ModuleLoader__.load({
               className: 'dsh-hidden-ws-button dsh-hidden-ws-button-danger-outline',
               disabled: busy !== null,
               onClick: () => setModal({ kind: 'clear', ids: allIds }),
-            }, t('clearAll')),
+            }, t('clearAll', { count: allIds.length })),
           ),
         ));
       }
@@ -868,7 +917,7 @@ window.__ModuleLoader__.load({
       },
       h('header', { className: 'dsh-hidden-ws-header' },
         h('div', { className: 'dsh-hidden-ws-heading' },
-          h('h2', { className: 'dsh-hidden-ws-title' }, t('title')),
+          h('h2', { ref: headingRef, tabIndex: -1, className: 'dsh-hidden-ws-title' }, t('title')),
           h('p', { className: 'dsh-hidden-ws-description' }, t('description')),
         ),
         h('span', { className: 'dsh-hidden-ws-count' }, t('countPill', { count: items.length })),
@@ -1509,6 +1558,12 @@ window.__ModuleLoader__.load({
         async function hideWorkspace(workspaceId, displayTitle) {
           if (hiddenStore.getSnapshot().phase !== 'ready') await loadState();
           if (hiddenStore.getSnapshot().phase !== 'ready') throw new Error(t('notReady'));
+          const workspace = getRawWorkspaces().items.find((item) => item.workspaceId === workspaceId);
+          const rawSessionSnapshot = getRawSessions();
+          const keepsMainView = Array.isArray(workspace?.sessionIds)
+            && workspace.sessionIds.some((sessionId) => (
+              rawSessionSnapshot.byId?.[sessionId]?.retainedBy?.mainView > 0
+            ));
           const data = await apiRequest('/hide', {
             method: 'POST',
             body: { workspaceId },
@@ -1517,7 +1572,7 @@ window.__ModuleLoader__.load({
           const result = applySnapshot(data, 'hide');
           if (!result.valid) throw new Error(t('loadError'));
           const name = typeof displayTitle === 'string' && displayTitle !== '' ? displayTitle : workspaceId;
-          ctx.contextMenus.notify(t('hiddenToast', { name }), true, {
+          ctx.contextMenus.notify(t(keepsMainView ? 'hiddenToastMain' : 'hiddenToast', { name }), true, {
             label: t('undo'),
             run: async () => {
               await removeHidden([workspaceId]);
