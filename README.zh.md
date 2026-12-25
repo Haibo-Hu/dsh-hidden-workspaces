@@ -14,7 +14,19 @@
 
 ## 安装
 
-通过 DSH 插件管理器（设置 → 插件 → 安装本地目录）安装本工作区目录，或使用 `plugin_manager` 的 `install_bundle`，目标为当前绝对路径。
+### 从 GitHub 安装（推荐）
+
+在 DSH 的「设置 → 插件 → 添加插件」中输入仓库地址：
+
+```text
+https://github.com/Haibo-Hu/dsh-hidden-workspaces
+```
+
+或使用 `plugin_manager` 的 `install_bundle`，目标为该 GitHub 地址。
+
+### 从本地目录安装
+
+在「设置 → 插件 → 添加插件」中选择本工作区目录，或使用 `plugin_manager` 的 `install_bundle`，目标为当前绝对路径。
 
 本地开发安装依赖：
 

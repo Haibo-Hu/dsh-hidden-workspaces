@@ -14,7 +14,19 @@ Hide workspaces from navigation in DeepSeek Harness without archiving, moving, r
 
 ## Install
 
-Install the local package directory with DSH's Plugin Manager (Settings → Plugins → add local directory) or through `plugin_manager` with `install_bundle` and this absolute directory as the target.
+### Install from GitHub (recommended)
+
+In DSH, open **Settings → Plugins → Add plugin** and enter:
+
+```text
+https://github.com/Haibo-Hu/dsh-hidden-workspaces
+```
+
+Or call `plugin_manager` `install_bundle` with that GitHub URL as the target.
+
+### Install from a local directory
+
+Add this workspace directory through **Settings → Plugins → Add plugin**, or call `plugin_manager` `install_bundle` with this absolute directory as the target.
 
 For local development from a checkout:
 
