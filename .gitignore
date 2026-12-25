@@ -1,0 +1,11 @@
+﻿# DSH sandbox/ACL recovery artifacts (environment repair, not plugin source)
+.dsh-acl-recovery/
+
+# Dependencies and generated output
+node_modules/
+coverage/
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
