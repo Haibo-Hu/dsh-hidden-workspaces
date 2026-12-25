@@ -1,0 +1,3 @@
+- insert:
+    - id: hidden-workspaces
+      name: dsh-hidden-workspaces

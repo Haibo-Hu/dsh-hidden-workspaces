@@ -1,0 +1,4 @@
+/* Styles for dsh-hidden-workspaces. Full themed styles arrive with the UI milestones. */
+.dsh-hidden-workspaces {
+  color: var(--dsw-alias-label-primary);
+}

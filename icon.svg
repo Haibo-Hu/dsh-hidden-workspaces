@@ -1,0 +1,12 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="hw-folder-grad" x1="5" y1="8" x2="31" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6DB8FF"/>
+      <stop offset="1" stop-color="#3564D9"/>
+    </linearGradient>
+  </defs>
+  <path d="M4.5 11.5a2.5 2.5 0 0 1 2.5-2.5h7l2.3 2.5h12.7a2.5 2.5 0 0 1 2.5 2.5v12a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5v-14.5Z" fill="url(#hw-folder-grad)"/>
+  <path d="M10.8 20.5c1.7-2.8 4.1-4.2 7.2-4.2s5.5 1.4 7.2 4.2c-1.7 2.8-4.1 4.2-7.2 4.2s-5.5-1.4-7.2-4.2Z" stroke="#FFFFFF" stroke-width="1.7" stroke-linejoin="round"/>
+  <circle cx="18" cy="20.5" r="2.15" fill="#FFFFFF"/>
+  <path d="M12.3 26.4 24.1 14.6" stroke="#173B88" stroke-width="2.4" stroke-linecap="round"/>
+</svg>
